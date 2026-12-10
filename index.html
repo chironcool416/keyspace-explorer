@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Keyspace explorer</title>
-<meta name="claude:search" content="An educational Bitcoin keyspace browser that pages through every possible private key in order and derives each one's addresses locally in the browser. Visitors flip pages, jump to a random page or a specific key, and use an odds calculator showing why brute-forcing funded wallets is impossible. Dark plum interface with a keyspace progress rail and a table of keys, similar to keys.lol or directory.io.">
+<meta name="claude:search" content="An educational Bitcoin keyspace browser that pages through every possible private key in order and derives each one's addresses locally in the browser. Visitors flip pages, jump to a random page or a specific key, and use an odds calculator showing why brute-forcing funded wallets is impossible. An optional check shows how many times each address has ever been used — transaction history, never a balance. Dark plum interface with a keyspace progress rail and a table of keys, similar to keys.lol or directory.io.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;500&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
 <style>
@@ -74,6 +74,11 @@ tr.d td{background:#22152a;padding:14px 16px}
 .dl dt{color:var(--mute);font-size:13px}.dl dd{margin:0}
 .cp{min-height:36px;padding:0 10px;font-size:13px}
 .pager{display:flex;justify-content:center;gap:8px;margin-top:20px}
+.hbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:18px}.hbar .small{flex:1 1 260px}
+td.use{white-space:nowrap;font-size:13px}
+.dot{color:#5d4a69}.u0{color:var(--mute)}.uN{color:var(--rose);font-weight:600}
+.fh{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.fhb{min-height:36px;padding:0 12px;font-size:13px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}.fhb:hover{border-color:var(--dusk)}
 </style>
 <div class="bar"><div class="wrap">
   <button id="bFirst" title="First page">« First</button>
@@ -87,8 +92,9 @@ tr.d td{background:#22152a;padding:14px 16px}
 <section class="band" style="padding-top:20px"><div class="wrap">
   <p class="warn"><b>Never paste a real key or seed phrase into any website, this one included.</b> This page sends nothing anywhere and checks no balances. Sites that ask for your key to "check" or "recover" a wallet are how wallets get emptied.</p>
   <p id="msg" class="warn" hidden></p>
+  <div class="hbar"><button id="bCheck">Check usage on this page</button><span id="hNote" class="small">Shows how many times each address has ever been used — history, not a balance. Nothing is checked until you click.</span></div>
   <table class="stack">
-    <thead><tr><th>#</th><th>Private key (hex)</th><th>Legacy address (compressed)</th><th>SegWit address</th></tr></thead>
+    <thead><tr><th>#</th><th>Private key (hex)</th><th>Legacy address (compressed)</th><th>SegWit address</th><th>Usage</th></tr></thead>
     <tbody id="rows"></tbody>
   </table>
   <div class="pager"><button id="bPrev2">‹ Prev page</button><button id="bNext2">Next page ›</button></div>
@@ -214,14 +220,14 @@ let rows=[];
 function render(){
  const start=(page-1n)*PER+1n;let pt=mul(start);rows=[];
  for(let i=0n;i<PER;i++){const k=start+i;if(k>MAXK)break;rows.push(derive(k,pt));pt=add(pt,G)}
- $("rows").innerHTML=rows.map((r,i)=>`<tr class="k" data-i="${i}"><td class="n">${esc((start+BigInt(i)).toLocaleString())}</td><td class="hex">${hexHtml(r.hex)}</td><td class="addr">${esc(r.legacy)}</td><td class="addr">${esc(r.seg)}</td></tr>`+(open===i?detail(r):"")).join("");
+ $("rows").innerHTML=rows.map((r,i)=>`<tr class="k" data-i="${i}"><td class="n">${esc((start+BigInt(i)).toLocaleString())}</td><td class="hex">${hexHtml(r.hex)}</td><td class="addr">${esc(r.legacy)}</td><td class="addr">${esc(r.seg)}</td><td class="use" data-u="${i}">${usageCell(r)}</td></tr>`+(open===i?detail(r):"")).join("");
  $("sPage").innerHTML=sci(page);$("sPct").innerHTML=pct();
  const f=Number((page-1n)*1000000n/LAST)/1e4;$("pin").style.left=`calc(${f}% - 1px)`;
  $("posTxt").textContent=f<0.5?"You are here, at the very start":"You are here";
  try{localStorage.setItem("ks-page",page.toString())}catch(e){}
 }
 function detail(r){const row=(l,v)=>`<dt>${l}</dt><dd class="hex">${esc(v)}</dd><dd><button class="cp" data-c="${esc(v)}">Copy</button></dd>`;
- return`<tr class="d"><td colspan="4"><dl class="dl">${row("Private key",r.hex)}${row("WIF (compressed)",r.wif)}${row("Legacy, compressed",r.legacy)}${row("Legacy, uncompressed",r.legacyU)}${row("SegWit (bech32)",r.seg)}</dl></td></tr>`}
+ return`<tr class="d"><td colspan="5"><dl class="dl">${row("Private key",r.hex)}${row("WIF (compressed)",r.wif)}${row("Legacy, compressed",r.legacy)}${row("Legacy, uncompressed",r.legacyU)}${row("SegWit (bech32)",r.seg)}</dl><div class="fh"><button class="fhb" data-i="${open}">Check this key's full history</button><span class="fhr small"></span></div></td></tr>`}
 function go(p){if(p<1n)p=1n;if(p>LAST)p=LAST;page=p;open=-1;$("msg").hidden=true;render()}
 $("bFirst").onclick=()=>go(1n);$("bLast").onclick=()=>go(LAST);
 $("bPrev").onclick=$("bPrev2").onclick=()=>go(page-1n);
@@ -233,7 +239,29 @@ $("jump").addEventListener("submit",e=>{e.preventDefault();const v=$("jIn").valu
  catch(_){m.hidden=false;m.textContent="Enter a page number from 1 to the last page, or a hex key starting with 0x that's between 1 and the curve order."}});
 $("rows").addEventListener("click",async e=>{const c=e.target.closest(".cp");
  if(c){try{await navigator.clipboard.writeText(c.dataset.c);c.textContent="Copied"}catch(_){c.textContent="Copy blocked"}setTimeout(()=>c.textContent="Copy",1400);return}
+ const fh=e.target.closest(".fhb");if(fh){fullHistory(fh);return}
  const tr=e.target.closest("tr.k");if(!tr)return;const i=+tr.dataset.i;open=open===i?-1:i;render()});
+
+/* Usage lookups: transaction history only — never a balance. */
+const txCache=new Map();
+function usageCell(r){const u=txCache.get(r.legacy);
+ if(u===undefined)return'<span class="dot" title="not checked">·</span>';
+ if(u==="err")return'<span class="dot" title="lookup failed">—</span>';
+ if(u===0)return'<span class="u0">0 · unused</span>';
+ return`<span class="uN">${u.toLocaleString()} tx</span>`}
+async function txCount(addr){const r=await fetch("https://blockstream.info/api/address/"+addr);if(!r.ok)throw new Error(r.status);const j=await r.json();return j.chain_stats.tx_count+j.mempool_stats.tx_count}
+async function pool(items,fn,n){const q=items.slice(),run=async()=>{while(q.length)await fn(q.shift())};await Promise.all(Array.from({length:Math.min(n,items.length||1)},run))}
+$("bCheck").onclick=async()=>{const b=$("bCheck"),note=$("hNote"),p=page,list=rows.slice();
+ b.disabled=true;note.textContent="Checking "+list.length+" addresses…";let fail=0;
+ await pool(list.map((_,i)=>i),async i=>{const r=list[i];
+  try{txCache.set(r.legacy,await txCount(r.legacy))}catch(e){txCache.set(r.legacy,"err");fail++}
+  if(page===p){const cell=document.querySelector('.use[data-u="'+i+'"]');if(cell)cell.innerHTML=usageCell(r)}},5);
+ b.disabled=false;
+ note.innerHTML=fail===list.length?"Couldn't reach the blockchain API — usage lookups work on the live site, not in this preview.":"Done. These are how many times each address has <b>ever</b> been used, not a balance. Compare page 1 with any random page.";}
+async function fullHistory(btn){const i=+btn.dataset.i,r=rows[i];if(!r)return;const out=btn.nextElementSibling;
+ btn.disabled=true;out.textContent=" checking…";const addrs=[["Legacy, compressed",r.legacy],["Legacy, uncompressed",r.legacyU],["SegWit",r.seg]],parts=[];
+ for(const[label,a]of addrs){try{const n=await txCount(a);parts.push(label+": "+n.toLocaleString()+" tx")}catch(e){parts.push(label+": unavailable")}}
+ out.innerHTML=" "+parts.map(esc).join(" · ");btn.disabled=false}
 
 function odds(){const s=+$("oSpeed").value,y=Math.max(1,+$("oYears").value||1),f=Math.max(1,+$("oFund").value||1);
  const tries=s*y*31557600,lg=Math.log10(tries)+Math.log10(f)-160*Math.log10(2),x=Math.max(0,-lg);
