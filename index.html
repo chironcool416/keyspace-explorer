@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Keyspace explorer</title>
-<meta name="claude:search" content="An educational Bitcoin keyspace browser that pages through every possible private key in order and derives each one's addresses locally in the browser. Visitors flip pages, jump to a random page or a specific key, and use an odds calculator showing why brute-forcing funded wallets is impossible. An optional check shows how many times each address has ever been used — transaction history, never a balance. Dark plum interface with a keyspace progress rail and a table of keys, similar to keys.lol or directory.io.">
+<meta name="claude:search" content="An educational Bitcoin keyspace browser that pages through every possible private key in order and derives each one's addresses locally in the browser. Visitors flip pages, jump to a random page or a specific key, and use an odds calculator showing why brute-forcing funded wallets is impossible. Each address's usage count (transaction history, never a balance) is looked up automatically, with a running page total. Dark plum interface with a keyspace progress rail and a table of keys, similar to keys.lol or directory.io.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;500&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
 <style>
@@ -43,7 +43,7 @@ input,select{min-height:44px;padding:0 12px;border-radius:10px;border:1px solid 
 </style>
 <section class="band hero"><div class="wrap">
   <h1>Every Bitcoin private key, in order</h1>
-  <p>Each page lists 64 consecutive keys and the addresses they control, worked out right here in your browser. Nothing is stored and nothing is looked up. The book is complete, and you'll still never find a key that's in use.</p>
+  <p>Each page lists 64 consecutive keys and the addresses they control, worked out right here in your browser. The keys are computed locally; only each address's public usage count is looked up. The book is complete, and you'll still never find a key that's in use.</p>
   <div class="rail" aria-label="Your position in the keyspace">
     <div class="track"><div class="pin" id="pin" style="left:0"></div></div>
     <div class="ends"><span>Key 1</span><span id="posTxt">You are here</span><span>Key 2<sup>256</sup> − 4.3×10<sup>38</sup></span></div>
@@ -90,9 +90,9 @@ td.use{white-space:nowrap;font-size:13px}
 </div></div>
 
 <section class="band" style="padding-top:20px"><div class="wrap">
-  <p class="warn"><b>Never paste a real key or seed phrase into any website, this one included.</b> This page sends nothing anywhere and checks no balances. Sites that ask for your key to "check" or "recover" a wallet are how wallets get emptied.</p>
+  <p class="warn"><b>Never paste a real key or seed phrase into any website, this one included.</b> This page never asks for your key and checks no balances — it only reads each address's public transaction count. Sites that ask for your key to "check" or "recover" a wallet are how wallets get emptied.</p>
   <p id="msg" class="warn" hidden></p>
-  <div class="hbar"><button id="bCheck">Check usage on this page</button><span id="hNote" class="small">Shows how many times each address has ever been used — history, not a balance. Nothing is checked until you click.</span></div>
+  <div class="hbar"><span id="hNote" class="small">Checking usage…</span></div>
   <table class="stack">
     <thead><tr><th>#</th><th>Private key (hex)</th><th>Legacy address (compressed)</th><th>SegWit address</th><th>Usage</th></tr></thead>
     <tbody id="rows"></tbody>
@@ -149,7 +149,7 @@ footer{padding:28px max(5vw,16px);color:var(--mute);font-size:13px;border-top:1p
     <div class="step"><h3>Why it never pays out</h3><p>There are about 10<sup>77</sup> keys and roughly 10<sup>48</sup> possible addresses. The only keys anyone finds are deliberately weak ones like those on page 1, and bots sweep those within seconds.</p></div>
   </div>
 </div></section>
-<footer><div class="wrap">Built for learning. All maths runs locally with JavaScript BigInt, and no network requests are made. Click any row to see its full key, its WIF and its uncompressed address.</div></footer>
+<footer><div class="wrap">Built for learning. The keys and addresses are computed locally with JavaScript BigInt; the only network requests are read-only lookups of each address's public transaction count — never balances, and your keys never leave the page. Click any row to see its full key, its WIF and its uncompressed address.</div></footer>
 
 <script>
 {
@@ -228,7 +228,7 @@ function render(){
 }
 function detail(r){const row=(l,v)=>`<dt>${l}</dt><dd class="hex">${esc(v)}</dd><dd><button class="cp" data-c="${esc(v)}">Copy</button></dd>`;
  return`<tr class="d"><td colspan="5"><dl class="dl">${row("Private key",r.hex)}${row("WIF (compressed)",r.wif)}${row("Legacy, compressed",r.legacy)}${row("Legacy, uncompressed",r.legacyU)}${row("SegWit (bech32)",r.seg)}</dl><div class="fh"><button class="fhb" data-i="${open}">Check this key's full history</button><span class="fhr small"></span></div></td></tr>`}
-function go(p){if(p<1n)p=1n;if(p>LAST)p=LAST;page=p;open=-1;$("msg").hidden=true;render()}
+function go(p){if(p<1n)p=1n;if(p>LAST)p=LAST;page=p;open=-1;$("msg").hidden=true;render();autoCheck()}
 $("bFirst").onclick=()=>go(1n);$("bLast").onclick=()=>go(LAST);
 $("bPrev").onclick=$("bPrev2").onclick=()=>go(page-1n);
 $("bNext").onclick=$("bNext2").onclick=()=>go(page+1n);
@@ -245,19 +245,24 @@ $("rows").addEventListener("click",async e=>{const c=e.target.closest(".cp");
 /* Usage lookups: transaction history only — never a balance. */
 const txCache=new Map();
 function usageCell(r){const u=txCache.get(r.legacy);
- if(u===undefined)return'<span class="dot" title="not checked">·</span>';
+ if(u===undefined)return'<span class="dot" title="checking">…</span>';
  if(u==="err")return'<span class="dot" title="lookup failed">—</span>';
  if(u===0)return'<span class="u0">0 · unused</span>';
  return`<span class="uN">${u.toLocaleString()} tx</span>`}
 async function txCount(addr){const r=await fetch("https://blockstream.info/api/address/"+addr);if(!r.ok)throw new Error(r.status);const j=await r.json();return j.chain_stats.tx_count+j.mempool_stats.tx_count}
 async function pool(items,fn,n){const q=items.slice(),run=async()=>{while(q.length)await fn(q.shift())};await Promise.all(Array.from({length:Math.min(n,items.length||1)},run))}
-$("bCheck").onclick=async()=>{const b=$("bCheck"),note=$("hNote"),p=page,list=rows.slice();
- b.disabled=true;note.textContent="Checking "+list.length+" addresses…";let fail=0;
- await pool(list.map((_,i)=>i),async i=>{const r=list[i];
-  try{txCache.set(r.legacy,await txCount(r.legacy))}catch(e){txCache.set(r.legacy,"err");fail++}
-  if(page===p){const cell=document.querySelector('.use[data-u="'+i+'"]');if(cell)cell.innerHTML=usageCell(r)}},5);
- b.disabled=false;
- note.innerHTML=fail===list.length?"Couldn't reach the blockchain API — usage lookups work on the live site, not in this preview.":"Done. These are how many times each address has <b>ever</b> been used, not a balance. Compare page 1 with any random page.";}
+function updateTotal(){const el=$("hNote");let sum=0,checked=0,used=0,err=0;const n=rows.length;
+ for(const r of rows){const u=txCache.get(r.legacy);if(u===undefined)continue;checked++;if(u==="err"){err++;continue}sum+=u;if(u>0)used++}
+ if(checked===0){el.textContent="Checking usage…";return}
+ if(err===n){el.innerHTML="Usage lookups work on the live site, not in this preview.";return}
+ const tail=checked<n?` · checking ${n-checked} more…`:"",ef=err?` · ${err} lookup${err>1?"s":""} failed`:"";
+ el.innerHTML=`Page usage: <b>${sum.toLocaleString()} tx</b> across ${n} addresses — ${used} ever used${ef}${tail}`}
+let checkSeq=0;
+async function autoCheck(){const my=++checkSeq,list=rows.slice();updateTotal();
+ await pool(list.map((_,i)=>i),async i=>{if(my!==checkSeq)return;const r=list[i];
+  if(!txCache.has(r.legacy)){try{txCache.set(r.legacy,await txCount(r.legacy))}catch(e){txCache.set(r.legacy,"err")}}
+  if(my!==checkSeq)return;const cell=document.querySelector('.use[data-u="'+i+'"]');if(cell)cell.innerHTML=usageCell(r);updateTotal()},5);
+ if(my===checkSeq)updateTotal()}
 async function fullHistory(btn){const i=+btn.dataset.i,r=rows[i];if(!r)return;const out=btn.nextElementSibling;
  btn.disabled=true;out.textContent=" checking…";const addrs=[["Legacy, compressed",r.legacy],["Legacy, uncompressed",r.legacyU],["SegWit",r.seg]],parts=[];
  for(const[label,a]of addrs){try{const n=await txCount(a);parts.push(label+": "+n.toLocaleString()+" tx")}catch(e){parts.push(label+": unavailable")}}
@@ -270,7 +275,7 @@ function odds(){const s=+$("oSpeed").value,y=Math.max(1,+$("oYears").value||1),f
  const pb=x/Math.log10(292201338);
  $("oCmp").innerHTML=lg>=0?"With those numbers you'd expect a hit, but no computer comes anywhere near them.":`About as likely as winning the Powerball jackpot <b>${pb.toFixed(1)} times in a row</b>. Even matching Bitcoin's whole mining network for longer than the universe has existed doesn't close the gap.`}
 ["oSpeed","oYears","oFund"].forEach(id=>$(id).addEventListener("input",odds));
-odds();render();
+odds();render();autoCheck();
 }
 </script>
 </body>
